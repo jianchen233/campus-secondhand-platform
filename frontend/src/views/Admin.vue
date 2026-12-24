@@ -1,0 +1,53 @@
+<script setup>
+import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import api, { put, post, del } from '../api'
+import { cover, goodsStatus, orderStatus, userStatus, roleText, money, dateText } from '../utils'
+
+const active = ref('overview'); const stats = ref({}); const users = ref([]); const goods = ref([]); const categories = ref([]); const orders = ref([]); const comments = ref([]); const announcements = ref([])
+const trends = ref([]); const trendDays = ref(7)
+const catForm = reactive({ name: '', parentId: 0, sort: 0 }); const noticeForm = reactive({ title: '', content: '' })
+const trendMax = computed(() => Math.max(1, ...trends.value.map(t => Math.max(Number(t.newUsers || 0), Number(t.newOrders || 0)))))
+const barHeight = value => Math.max(5, Math.round(Number(value || 0) / trendMax.value * 130)) + 'px'
+async function loadTrends() { trends.value = await api.get('/admin/trends', { params: { days: trendDays.value } }) }
+async function load() {
+  const jobs = [api.get('/admin/stats'), api.get('/admin/users'), api.get('/admin/goods'), api.get('/categories'), api.get('/admin/orders'), api.get('/admin/comments'), api.get('/admin/announcements'), api.get('/admin/trends', { params: { days: trendDays.value } })]
+  ;[stats.value, users.value, goods.value, categories.value, orders.value, comments.value, announcements.value, trends.value] = await Promise.all(jobs)
+}
+async function userStatusChange(u, status) { await put(`/admin/users/${u.id}/status/${status}`); ElMessage.success('用户状态已更新'); load() }
+async function goodsStatusChange(g, status) { await put(`/admin/goods/${g.id}/status/${status}`); ElMessage.success('商品状态已更新'); load() }
+async function addCategory() { if (!catForm.name.trim()) return ElMessage.warning('请输入分类名称'); await post('/admin/categories', { ...catForm }); catForm.name = ''; ElMessage.success('分类已添加'); load() }
+async function removeCategory(id) { try { await ElMessageBox.confirm('确认删除该分类？', '提示', { type: 'warning' }); await del(`/admin/categories/${id}`); ElMessage.success('已删除'); load() } catch (e) { if (e !== 'cancel') ElMessage.error(e.message) } }
+async function resolveOrder(o, status) { await put(`/admin/orders/${o.id}/status/${status}`); ElMessage.success('纠纷已处理'); load() }
+async function removeComment(id) { await del(`/admin/comments/${id}`); ElMessage.success('评价已删除'); load() }
+async function addNotice() { if (!noticeForm.title.trim() || !noticeForm.content.trim()) return ElMessage.warning('请填写公告'); await post('/admin/announcements', { ...noticeForm }); noticeForm.title = ''; noticeForm.content = ''; ElMessage.success('公告已发布'); load() }
+async function removeNotice(id) { await del(`/admin/announcements/${id}`); load() }
+onMounted(load)
+</script>
+
+<template>
+  <div>
+    <div class="page-title"><div><div class="eyebrow">ADMIN CONSOLE</div><h1>管理后台</h1></div><el-button @click="load">刷新数据</el-button></div>
+    <div class="stat-grid"><div class="stat-card"><span>注册用户</span><b>{{ stats.users || 0 }}</b></div><div class="stat-card"><span>商品总数</span><b>{{ stats.goods || 0 }}</b></div><div class="stat-card"><span>订单总数</span><b>{{ stats.orders || 0 }}</b></div><div class="stat-card"><span>成交金额</span><b>{{ money(stats.turnover) }}</b></div><div class="stat-card warning"><span>待审核商品</span><b>{{ stats.pendingGoods || 0 }}</b></div><div class="stat-card danger"><span>交易纠纷</span><b>{{ stats.disputes || 0 }}</b></div></div>
+    <el-card shadow="never"><el-tabs v-model="active">
+      <el-tab-pane label="数据概览与商品审核" name="overview">
+        <div class="trend-card"><div class="trend-head"><div><h3>平台运营趋势</h3><span>每日新增用户与订单</span></div><el-select v-model="trendDays" style="width:120px" @change="loadTrends"><el-option :value="7" label="最近7天" /><el-option :value="30" label="最近30天" /></el-select></div><div class="trend-legend"><span><i class="user-dot"></i>新增用户</span><span><i class="order-dot"></i>新增订单</span></div><div class="trend-chart"><div v-for="item in trends" :key="item.statDate" class="trend-col" :title="`${item.statDate} 成交:${money(item.turnover)} 纠纷:${item.disputes}`"><div class="trend-bars"><span class="user-bar" :style="{height:barHeight(item.newUsers)}"></span><span class="order-bar" :style="{height:barHeight(item.newOrders)}"></span></div><small>{{ String(item.statDate).slice(5) }}</small></div></div></div>
+        <el-table :data="goods" stripe><el-table-column label="商品" min-width="280"><template #default="{ row }"><div class="product-cell"><img :src="cover(row)" /><div><b>{{ row.title }}</b><small>卖家 {{ row.sellerId }} · {{ dateText(row.createTime) }}</small></div></div></template></el-table-column><el-table-column prop="price" label="价格" width="100"><template #default="{ row }">{{ money(row.price) }}</template></el-table-column><el-table-column label="状态" width="110"><template #default="{ row }"><el-tag>{{ goodsStatus[row.status] }}</el-tag></template></el-table-column><el-table-column label="操作" width="260"><template #default="{ row }"><el-button v-if="row.status === 0" type="success" size="small" @click="goodsStatusChange(row, 1)">通过</el-button><el-button v-if="row.status !== 4" type="danger" size="small" plain @click="goodsStatusChange(row, 4)">违规下架</el-button><el-button v-if="[2,4].includes(row.status)" size="small" @click="goodsStatusChange(row, 1)">恢复在售</el-button></template></el-table-column></el-table>
+      </el-tab-pane>
+
+      <el-tab-pane label="用户管理" name="users"><el-table :data="users" stripe><el-table-column prop="id" label="ID" width="70" /><el-table-column prop="username" label="用户名" /><el-table-column prop="nickname" label="昵称" /><el-table-column label="角色" width="100"><template #default="{ row }">{{ roleText[row.role] }}</template></el-table-column><el-table-column prop="phone" label="手机号" /><el-table-column label="状态" width="100"><template #default="{ row }"><el-tag :type="row.status === 1 ? 'success' : 'danger'">{{ userStatus[row.status] }}</el-tag></template></el-table-column><el-table-column label="操作" width="220"><template #default="{ row }"><el-button v-if="row.status !== 1" type="success" size="small" @click="userStatusChange(row, 1)">审核/启用</el-button><el-button v-if="row.status === 1 && row.role !== 'ADMIN'" type="danger" size="small" plain @click="userStatusChange(row, 0)">封禁</el-button></template></el-table-column></el-table></el-tab-pane>
+
+      <el-tab-pane label="分类管理" name="categories"><div class="inline-form"><el-input v-model="catForm.name" placeholder="新分类名称" /><el-input-number v-model="catForm.parentId" :min="0" controls-position="right" /><el-input-number v-model="catForm.sort" :min="0" controls-position="right" /><el-button type="primary" @click="addCategory">添加分类</el-button></div><el-table :data="categories" stripe><el-table-column prop="id" label="ID" width="90" /><el-table-column prop="name" label="分类名称" /><el-table-column prop="parentId" label="父分类ID" width="120" /><el-table-column prop="sort" label="排序" width="100" /><el-table-column label="操作"><template #default="{ row }"><el-button type="danger" text @click="removeCategory(row.id)">删除</el-button></template></el-table-column></el-table></el-tab-pane>
+
+      <el-tab-pane :label="`订单处理 (${orders.length})`" name="orders"><el-table :data="orders" stripe><el-table-column prop="orderNo" label="订单号" min-width="170" /><el-table-column prop="buyerId" label="买家ID" width="90" /><el-table-column prop="sellerId" label="卖家ID" width="90" /><el-table-column label="金额" width="110"><template #default="{ row }">{{ money(row.amount) }}</template></el-table-column><el-table-column label="状态" width="120"><template #default="{ row }"><el-tag :type="row.status === 5 ? 'danger' : 'info'">{{ orderStatus[row.status] }}</el-tag></template></el-table-column><el-table-column label="操作" width="220"><template #default="{ row }"><template v-if="row.status === 5"><el-button type="success" size="small" @click="resolveOrder(row, 3)">结案</el-button><el-button type="danger" size="small" plain @click="resolveOrder(row, 4)">取消并回滚</el-button></template><span v-else>-</span></template></el-table-column></el-table></el-tab-pane>
+
+      <el-tab-pane label="评价管理" name="comments"><el-table :data="comments" stripe><el-table-column prop="id" label="ID" width="70" /><el-table-column prop="orderId" label="订单ID" width="90" /><el-table-column prop="toUser" label="卖家ID" width="90" /><el-table-column prop="rating" label="评分" width="80" /><el-table-column prop="content" label="评价内容" min-width="260" /><el-table-column label="操作" width="100"><template #default="{ row }"><el-button type="danger" text @click="removeComment(row.id)">删除</el-button></template></el-table-column></el-table></el-tab-pane>
+
+      <el-tab-pane label="公告管理" name="notices"><div class="notice-form"><el-input v-model="noticeForm.title" placeholder="公告标题" /><el-input v-model="noticeForm.content" type="textarea" :rows="3" placeholder="公告内容" /><el-button type="primary" @click="addNotice">发布公告</el-button></div><el-table :data="announcements" stripe><el-table-column prop="title" label="标题" width="180" /><el-table-column prop="content" label="内容" /><el-table-column label="发布时间" width="170"><template #default="{ row }">{{ dateText(row.createTime) }}</template></el-table-column><el-table-column label="操作" width="100"><template #default="{ row }"><el-button type="danger" text @click="removeNotice(row.id)">删除</el-button></template></el-table-column></el-table></el-tab-pane>
+    </el-tabs></el-card>
+  </div>
+</template>
+
+<style scoped>
+.trend-card{margin:0 0 20px;padding:18px 20px 10px;border:1px solid #e4ecf5;border-radius:14px;background:#fbfdff}.trend-head{display:flex;justify-content:space-between;align-items:center}.trend-head h3{margin:0 0 4px}.trend-head span{color:#8192a4;font-size:13px}.trend-legend{display:flex;gap:16px;justify-content:flex-end;color:#74879a;font-size:12px}.trend-legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px}.user-dot{background:#4d8df7}.order-dot{background:#22b8a6}.trend-chart{display:flex;align-items:flex-end;gap:10px;min-height:180px;padding:14px 8px 0;overflow-x:auto}.trend-col{flex:1;min-width:38px;display:grid;justify-items:center;gap:8px}.trend-bars{height:138px;display:flex;align-items:flex-end;gap:5px}.trend-bars span{width:12px;border-radius:5px 5px 2px 2px}.user-bar{background:#4d8df7}.order-bar{background:#22b8a6}.trend-col small{color:#7c8fa2;white-space:nowrap}
+</style>
